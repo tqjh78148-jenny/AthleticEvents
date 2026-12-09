@@ -1233,6 +1233,53 @@ body.projector-mode .podium-athlete {
     padding: 0 6px;
     page-break-inside: avoid;
   }
+
+  /* 班級運動會總積分排行榜 A4 專用清晰列印樣式 */
+  .print-points-summary-bar {
+    display: flex !important;
+    justify-content: space-around !important;
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    border: 1.5px solid #000 !important;
+    background: #f8fafc !important;
+    padding: 6px 10px !important;
+    margin-bottom: 8px !important;
+    border-radius: 4px !important;
+    font-size: 9.5pt !important;
+    font-weight: 800 !important;
+    color: #000 !important;
+  }
+  table.print-table.print-points-table {
+    font-size: 10pt !important;
+    margin-top: 6px !important;
+    margin-bottom: 10px !important;
+  }
+  table.print-table.print-points-table thead {
+    display: table-header-group !important;
+  }
+  table.print-table.print-points-table th {
+    padding: 6px 6px !important;
+    font-size: 9.8pt !important;
+    background-color: #e2e8f0 !important;
+  }
+  table.print-table.print-points-table td {
+    padding: 5.5px 6px !important;
+    font-size: 10pt !important;
+  }
+  table.print-table.print-points-table.compact th,
+  table.print-table.print-points-table.compact td {
+    padding: 3px 5px !important;
+    font-size: 8.8pt !important;
+  }
+  table.print-table.print-points-table tr.print-points-top3-row td {
+    background-color: #f0fdf4 !important;
+    font-weight: 700 !important;
+  }
+  table.print-table.print-points-table tr.print-points-sports-row td {
+    background-color: #f8fafc !important;
+    color: #334155 !important;
+  }
 }
 
 .print-only {

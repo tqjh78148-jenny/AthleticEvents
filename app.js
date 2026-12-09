@@ -2227,11 +2227,18 @@ function renderClassPointsView() {
             <div class="card-title" style="font-size:1.2rem; color:#0f172a;">${title}</div>
             <div style="font-size:0.85rem; color:#64748b; margin-top:0.25rem;">${subtitle}</div>
           </div>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
             <button class="btn btn-sm ${selected === 'all-7' ? 'btn-primary' : 'btn-secondary'}" onclick="quickSelectClassPoints('all-7')" style="font-size:0.82rem; font-weight:700;">七年級總榜</button>
             <button class="btn btn-sm ${selected === 'all-8' ? 'btn-primary' : 'btn-secondary'}" onclick="quickSelectClassPoints('all-8')" style="font-size:0.82rem; font-weight:700;">八年級總榜</button>
             <button class="btn btn-sm ${selected === 'all-9' ? 'btn-primary' : 'btn-secondary'}" onclick="quickSelectClassPoints('all-9')" style="font-size:0.82rem; font-weight:700;">九年級總榜</button>
             <button class="btn btn-sm ${selected === 'all-school' ? 'btn-primary' : 'btn-secondary'}" onclick="quickSelectClassPoints('all-school')" style="font-size:0.82rem; font-weight:700;">全校總排行</button>
+            <span style="width:1px; height:20px; background:#cbd5e1; margin:0 0.15rem;" aria-hidden="true"></span>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="printClassPointsLeaderboard('${selected}')" style="font-size:0.82rem; font-weight:800; background:#eff6ff; color:#1d4ed8; border-color:#93c5fd;" title="A4 清晰版面列印目前總積分排行榜（離線亦可列印）">
+              🖨️ 版面列印
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="exportClassPointsExcel('${selected}')" style="font-size:0.82rem; font-weight:800; background:#ecfdf5; color:#047857; border-color:#6ee7b7;" title="將即時總積分匯出為 Excel 檔（含各年級總榜與得分明細，支援完全離線匯出）">
+              📊 匯出 Excel
+            </button>
           </div>
         </div>
 
@@ -2469,6 +2476,436 @@ function renderClassPointsView() {
   }
 
   container.innerHTML = html;
+}
+
+/**
+ * 輔助函式：取得各年級／全校總積分排行榜檢視設定（純唯讀，絕不更動任何成績資料）
+ */
+function getClassPointsExportContext(selectedMode) {
+  let mode = selectedMode || APP_STATE.leaderboardFilter.selectedClass || 'all-7';
+  if (!String(mode).startsWith('all-')) {
+    const firstDigit = String(mode).charAt(0);
+    if (firstDigit === '7' || firstDigit === '8' || firstDigit === '9') {
+      mode = `all-${firstDigit}`;
+    } else {
+      mode = 'all-7';
+    }
+  }
+
+  const summary = calculateAllClassPointsSummary();
+  const configs = {
+    'all-7': {
+      key: 'all-7',
+      gradeLabel: '七年級',
+      sheetName: '七年級總積分榜',
+      title: '七年級班級運動會總積分即時排行榜 (701~716 班)',
+      scopeText: '七年級（701~716 班，共 16 班）',
+      subtitle: '普通班（701~715）依累積總積分排序競爭前三名錦旗；體育班（716）獨立累計不列入排名',
+      list: summary.byGrade['七年級'] || [],
+      isSchoolAll: false
+    },
+    'all-8': {
+      key: 'all-8',
+      gradeLabel: '八年級',
+      sheetName: '八年級總積分榜',
+      title: '八年級班級運動會總積分即時排行榜 (801~816 班)',
+      scopeText: '八年級（801~816 班，共 16 班）',
+      subtitle: '普通班（801~815）依累積總積分排序競爭前三名錦旗；體育班（816）獨立累計不列入排名',
+      list: summary.byGrade['八年級'] || [],
+      isSchoolAll: false
+    },
+    'all-9': {
+      key: 'all-9',
+      gradeLabel: '九年級',
+      sheetName: '九年級總積分榜',
+      title: '九年級班級運動會總積分即時排行榜 (901~916 班)',
+      scopeText: '九年級（901~916 班，共 16 班）',
+      subtitle: '普通班（901~915）依累積總積分排序競爭前三名錦旗；體育班（916）獨立累計不列入排名',
+      list: summary.byGrade['九年級'] || [],
+      isSchoolAll: false
+    },
+    'all-school': {
+      key: 'all-school',
+      gradeLabel: '全校總排行',
+      sheetName: '全校總積分榜',
+      title: '全校 48 班運動會總積分即時排行榜',
+      scopeText: '全校 48 班（七、八、九年級總計）',
+      subtitle: '普通班依累積總積分排序；體育班獨立累計不列入排名',
+      list: summary.allClasses || [],
+      isSchoolAll: true
+    }
+  };
+
+  return {
+    mode: configs[mode] ? mode : 'all-7',
+    active: configs[mode] || configs['all-7'],
+    configs,
+    summary
+  };
+}
+
+/**
+ * 輔助函式：格式化班級名次純文字（供列印與 Excel 共用）
+ */
+function formatClassPointsRankLabel(cls, isSchoolAll, includeMedal) {
+  const rankVal = isSchoolAll ? cls.schoolRank : cls.gradeRank;
+  if (cls.isSportsClass) return '體育班 (不列入排名)';
+  if (!cls.totalPts || cls.totalPts <= 0) return '尚無積分';
+  const tiedSuffix = (!isSchoolAll && cls.isTied) ? ' (並列)' : '';
+  if (includeMedal) {
+    if (rankVal === 1) return `🥇 第 1 名${tiedSuffix}`;
+    if (rankVal === 2) return `🥈 第 2 名${tiedSuffix}`;
+    if (rankVal === 3) return `🥉 第 3 名${tiedSuffix}`;
+  }
+  return `第 ${rankVal} 名${tiedSuffix}`;
+}
+
+/**
+ * 功能 1：各年級／全校運動會總積分排行榜 A4 版面清晰列印（完全支援離線列印）
+ */
+function printClassPointsLeaderboard(selectedMode) {
+  const { active } = getClassPointsExportContext(selectedMode);
+  const targetList = active.list;
+  if (!targetList || targetList.length === 0) {
+    showToast('⚠️ 目前無班級總積分資料可列印', 'error');
+    return;
+  }
+
+  const yearStr = APP_STATE.currentYear || '115';
+  const nowStr = new Date().toLocaleString('zh-TW', { hour12: false });
+  const isSchoolAll = active.isSchoolAll;
+
+  // 統計前三名錦旗快報（僅列普通班且已有積分者）
+  let top3BannerHtml = '';
+  if (!isSchoolAll) {
+    const top3Classes = targetList.filter(c => !c.isSportsClass && c.totalPts > 0 && c.gradeRank <= 3);
+    if (top3Classes.length > 0) {
+      const medalMap = { 1: '🥇', 2: '🥈', 3: '🥉' };
+      const itemsHtml = top3Classes.map(c => {
+        const tiedTxt = c.isTied ? '(並列)' : '';
+        return `<span>${medalMap[c.gradeRank] || ''} 第 ${c.gradeRank} 名${tiedTxt}：<strong>${c.classId} 班</strong>（${c.totalPts} 分）</span>`;
+      }).join('');
+      top3BannerHtml = `
+        <div class="print-points-summary-bar">
+          <span>🏆 前三名錦旗即時快報：</span>
+          ${itemsHtml}
+        </div>
+      `;
+    }
+  }
+
+  let rowsHtml = '';
+  targetList.forEach(cls => {
+    const rankVal = isSchoolAll ? cls.schoolRank : cls.gradeRank;
+    const isTop3 = (!cls.isSportsClass && cls.totalPts > 0 && rankVal <= 3);
+    const rankText = formatClassPointsRankLabel(cls, isSchoolAll, true);
+    const rowClass = cls.isSportsClass ? 'print-points-sports-row' : (isTop3 ? 'print-points-top3-row' : '');
+
+    let noteText = '';
+    if (cls.isSportsClass) {
+      noteText = '體育班獨立計分';
+    } else if (!isSchoolAll && isTop3) {
+      noteText = rankVal === 1 ? '錦旗第一名' : (rankVal === 2 ? '錦旗第二名' : '錦旗第三名');
+      if (cls.isTied) noteText += ' (並列)';
+    }
+
+    rowsHtml += `
+      <tr class="${rowClass}">
+        <td style="text-align:center; font-weight:800;">${rankText}</td>
+        <td style="text-align:center; font-weight:800;">${cls.classId} 班${cls.isSportsClass ? ' ★體育班' : ''}</td>
+        ${isSchoolAll ? `<td style="text-align:center;">${cls.grade}</td>` : ''}
+        <td style="text-align:right; padding-right:10px !important;">${cls.individualPts} 分</td>
+        <td style="text-align:right; padding-right:10px !important;">${cls.relayPts} 分</td>
+        <td style="text-align:right; padding-right:10px !important; font-weight:900; font-size:${isSchoolAll ? '9.5pt' : '11pt'};">${cls.totalPts} 分</td>
+        <td style="text-align:center;">${cls.records.length} 項</td>
+        <td style="text-align:center; font-size:8.8pt;">${noteText}</td>
+      </tr>
+    `;
+  });
+
+  const printHtml = `
+    <div class="print-page">
+      <div class="print-doc-header">
+        <h2>新北市立頭前國民中學 ${yearStr}學年度校慶運動大會</h2>
+        <h3>🏆 ${active.title}</h3>
+        <div class="print-doc-meta">
+          <div>統計範圍：<strong>${active.scopeText}</strong></div>
+          <div>報表性質：<strong>即時核定總積分排行榜</strong></div>
+          <div>列印時間：<strong>${nowStr}</strong></div>
+        </div>
+      </div>
+
+      <div class="print-notice-box">
+        <strong>📌 大會名次計分規則：</strong> 個人單項（100M／200M 僅採計決賽）＋ 800M 接力（4X200M）前 8 名配分 9, 7, 6, 5, 4, 3, 2, 1 分；大隊接力（滿 15 班以上）加倍計分 18, 14, 12, 10, 8, 6, 4, 2 分。${active.subtitle}。
+      </div>
+
+      ${top3BannerHtml}
+
+      <table class="print-table print-points-table${isSchoolAll ? ' compact' : ''}">
+        <thead>
+          <tr>
+            <th style="width:${isSchoolAll ? '115px' : '125px'}; text-align:center;">核定名次</th>
+            <th style="width:95px; text-align:center;">班級名稱</th>
+            ${isSchoolAll ? '<th style="width:65px; text-align:center;">年級</th>' : ''}
+            <th style="text-align:right; padding-right:10px !important;">單項累計 (含800M接力)</th>
+            <th style="width:105px; text-align:right; padding-right:10px !important;">大隊接力得分</th>
+            <th style="width:105px; text-align:right; padding-right:10px !important;">運動會總積分</th>
+            <th style="width:72px; text-align:center;">獲獎人次</th>
+            <th style="width:95px; text-align:center;">備註</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+      </table>
+
+      <div class="print-signatures">
+        <div>記錄組核對：____________________</div>
+        <div>學務處體育組長：____________________</div>
+        <div>學務主任核章：____________________</div>
+      </div>
+      <div style="font-size:8pt; color:#555; text-align:right; margin-top:8px;">
+        列印時間：${nowStr} ｜ 新北市立頭前國民中學 學務處體育組
+      </div>
+    </div>
+  `;
+
+  triggerPrintHtml(printHtml);
+}
+
+/**
+ * 離線安全備援：純 JS 產生相容 Microsoft Excel 之多工作表 XML (.xls)，無須網路或外部套件即可開啟
+ */
+function downloadOfflineSpreadsheetML(sheets, baseFileName) {
+  const xmlEscape = (v) => String(v === undefined || v === null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  let worksheetsXml = '';
+  sheets.forEach(sheet => {
+    const safeName = xmlEscape(String(sheet.name || 'Sheet').replace(/[:\\/?*\[\]]/g, '').substring(0, 31));
+    let colsXml = '';
+    if (Array.isArray(sheet.colWidths)) {
+      sheet.colWidths.forEach(w => {
+        colsXml += `<Column ss:AutoFitWidth="0" ss:Width="${Math.max(45, w * 7)}"/>`;
+      });
+    }
+
+    let rowsXml = '';
+    sheet.rows.forEach((row, rIdx) => {
+      rowsXml += '<Row>';
+      row.forEach((cellVal) => {
+        const isTitleRow = (rIdx === 0);
+        const isHeaderRow = (rIdx === sheet.headerRowIndex);
+        const styleId = isTitleRow ? 'Title' : (isHeaderRow ? 'Header' : (rIdx > sheet.headerRowIndex ? 'Cell' : 'Meta'));
+        if (typeof cellVal === 'number' && !isNaN(cellVal)) {
+          rowsXml += `<Cell ss:StyleID="${styleId}"><Data ss:Type="Number">${cellVal}</Data></Cell>`;
+        } else {
+          rowsXml += `<Cell ss:StyleID="${styleId}"><Data ss:Type="String">${xmlEscape(cellVal)}</Data></Cell>`;
+        }
+      });
+      rowsXml += '</Row>';
+    });
+
+    worksheetsXml += `
+      <Worksheet ss:Name="${safeName}">
+        <Table>
+          ${colsXml}
+          ${rowsXml}
+        </Table>
+      </Worksheet>
+    `;
+  });
+
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Title"><Font ss:Bold="1" ss:Size="13"/></Style>
+  <Style ss:ID="Meta"><Font ss:Size="10" ss:Color="#475569"/></Style>
+  <Style ss:ID="Header">
+   <Font ss:Bold="1" ss:Size="11"/>
+   <Interior ss:Color="#E2E8F0" ss:Pattern="Solid"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/>
+    <Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/>
+    <Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="Cell">
+   <Font ss:Size="10"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/>
+    <Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/>
+    <Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/>
+   </Borders>
+  </Style>
+ </Styles>
+ ${worksheetsXml}
+</Workbook>`;
+
+  const blob = new Blob(['\uFEFF' + workbookXml], { type: 'application/vnd.ms-excel;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${baseFileName}.xls`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * 功能 2：各年級／全校運動會即時總積分匯出 Excel（100% 離線可用，含各年級總榜與完整得分明細）
+ */
+function exportClassPointsExcel(selectedMode) {
+  try {
+    const { mode, active, configs, summary } = getClassPointsExportContext(selectedMode);
+    const yearStr = APP_STATE.currentYear || '115';
+    const now = new Date();
+    const pad2 = n => String(n).padStart(2, '0');
+    const nowStr = now.toLocaleString('zh-TW', { hour12: false });
+    const fileStamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+    const baseFileName = `頭前國中_${yearStr}學年度_${active.gradeLabel}運動會總積分排行榜_${fileStamp}`;
+
+    const buildSummaryRows = (cfg) => {
+      const rows = [
+        [`新北市立頭前國民中學 ${yearStr}學年度校慶運動大會 — ${cfg.title}`],
+        [`匯出時間：${nowStr} ｜ 計分規則：個人單項與800M接力前8名 9,7,6,5,4,3,2,1 分；大隊接力(滿15班)加倍 18,14,12,10,8,6,4,2 分`],
+        [],
+        ['核定名次', '班級名稱', '年級', '班別', '單項累計(含800M接力)', '大隊接力得分', '運動會總積分', '獲獎人次', '備註']
+      ];
+
+      cfg.list.forEach(cls => {
+        const rankVal = cfg.isSchoolAll ? cls.schoolRank : cls.gradeRank;
+        const rankText = formatClassPointsRankLabel(cls, cfg.isSchoolAll, false);
+        let noteText = '';
+        if (cls.isSportsClass) {
+          noteText = '體育班獨立計分，不列入普通班排名';
+        } else if (!cfg.isSchoolAll && cls.totalPts > 0 && rankVal <= 3) {
+          noteText = `錦旗第 ${rankVal} 名${cls.isTied ? ' (並列)' : ''}`;
+        }
+        rows.push([
+          rankText,
+          `${cls.classId} 班`,
+          cls.grade,
+          cls.isSportsClass ? '體育班' : '普通班',
+          Number(cls.individualPts) || 0,
+          Number(cls.relayPts) || 0,
+          Number(cls.totalPts) || 0,
+          Number(cls.records.length) || 0,
+          noteText
+        ]);
+      });
+
+      return rows;
+    };
+
+    // 組裝各班完整得分明細總表（離線時亦可核對每一分來源）
+    const detailRows = [
+      [`新北市立頭前國民中學 ${yearStr}學年度校慶運動大會 — 各班得分履歷明細總表`],
+      [`匯出時間：${nowStr} ｜ 本表完整收錄全校各班於所有決賽與接力項目前 8 名得分依據`],
+      [],
+      ['年級', '班級名稱', '班別', '比賽項目', '組別', '獲獎選手／代表隊', '獲得名次', '官方成績', '貢獻積分', '計分註記']
+    ];
+
+    ['七年級', '八年級', '九年級'].forEach(gr => {
+      const grList = summary.byGrade[gr] || [];
+      grList.forEach(cls => {
+        cls.records.forEach(rec => {
+          detailRows.push([
+            cls.grade,
+            `${cls.classId} 班`,
+            cls.isSportsClass ? '體育班' : '普通班',
+            rec.eventName || rec.eventKey || '',
+            rec.gender || '',
+            rec.athleteName || '',
+            rec.rankText || `第 ${rec.rankNumber} 名`,
+            rec.scoreDisplay || '--',
+            Number(rec.points) || 0,
+            rec.isGrandRelayDoubled ? '大隊接力加倍計分' : '標準計分'
+          ]);
+        });
+      });
+    });
+
+    if (detailRows.length === 4) {
+      detailRows.push(['目前尚無已登錄之前 8 名得分明細紀錄']);
+    }
+
+    // 排列工作表順序：目前正在檢視的年級/全校總榜放在第 1 個分頁，其餘年級與得分明細緊隨其後
+    const orderedKeys = [mode, 'all-7', 'all-8', 'all-9', 'all-school'].filter((k, i, arr) => arr.indexOf(k) === i);
+    const summaryColWidths = [20, 12, 10, 10, 22, 15, 15, 11, 26];
+    const detailColWidths = [10, 12, 10, 16, 12, 20, 16, 16, 11, 18];
+
+    const sheetsPayload = orderedKeys.map(k => ({
+      name: configs[k].sheetName,
+      rows: buildSummaryRows(configs[k]),
+      colWidths: summaryColWidths,
+      headerRowIndex: 3,
+      mergeCols: 8
+    }));
+    sheetsPayload.push({
+      name: '各班得分明細總表',
+      rows: detailRows,
+      colWidths: detailColWidths,
+      headerRowIndex: 3,
+      mergeCols: 9
+    });
+
+    const xlsxLib = (typeof window !== 'undefined' && 'XLSX' in window) ? window.XLSX : (typeof XLSX !== 'undefined' ? XLSX : null);
+    if (xlsxLib && xlsxLib.utils && (typeof xlsxLib.writeFile === 'function' || typeof xlsxLib.write === 'function')) {
+      const wb = xlsxLib.utils.book_new();
+      sheetsPayload.forEach(sh => {
+        const ws = xlsxLib.utils.aoa_to_sheet(sh.rows);
+        ws['!cols'] = sh.colWidths.map(w => ({ wch: w }));
+        ws['!merges'] = [
+          { s: { r: 0, c: 0 }, e: { r: 0, c: sh.mergeCols } },
+          { s: { r: 1, c: 0 }, e: { r: 1, c: sh.mergeCols } }
+        ];
+        xlsxLib.utils.book_append_sheet(wb, ws, sh.name);
+      });
+      try {
+        if (typeof xlsxLib.writeFile === 'function') {
+          xlsxLib.writeFile(wb, `${baseFileName}.xlsx`);
+        } else {
+          throw new Error('writeFile unavailable');
+        }
+      } catch (writeErr) {
+        // 若行動瀏覽器/WebView 對 writeFile 有限制，自動降級為 Blob 下載真實 .xlsx 檔
+        const wbOut = xlsxLib.write(wb, { bookType: 'xlsx', type: 'array' });
+        const blob = new Blob([wbOut], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${baseFileName}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      showToast(`📊 已離線匯出【${active.gradeLabel}總積分排行榜】Excel 檔（含各年級總榜與得分明細）！`);
+    } else {
+      // 完全無外部元件之離線備援下載
+      downloadOfflineSpreadsheetML(sheetsPayload, baseFileName);
+      showToast(`📊 已透過離線備援模式匯出【${active.gradeLabel}總積分排行榜】Excel 檔！`);
+    }
+  } catch (err) {
+    console.error('Export class points Excel failed:', err);
+    showToast('❌ 匯出 Excel 時發生異常，請重試', 'error');
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.printClassPointsLeaderboard = printClassPointsLeaderboard;
+  window.exportClassPointsExcel = exportClassPointsExcel;
 }
 
 
